@@ -373,10 +373,14 @@ def sync_account(
             stats["skipped_existing"] += folder_stats.get("skipped_existing", 0)
             stats["folders"][folder] = folder_stats
         except Exception as exc:
+            # One bad folder does not stop the others, but it is never quiet:
+            # it is logged as an error and listed in stats["folder_errors"],
+            # which the CLI (exit 1), fish_sync_run and search's sync report.
             err = short_imap_error(exc)
-            logger.warning("Sync failed for %s %s: %s", account.email, folder, err)
-            progress_write(f"WARN {account.email} / {folder}: {err}")
+            logger.error("Sync failed for %s %s: %s", account.email, folder, err)
+            progress_write(f"ERROR {account.email} / {folder}: {err}")
             folder_err = {"error": err}
+            stats.setdefault("folder_errors", []).append({"folder": folder, "error": err})
             if (
                 "authentication" in err.lower()
                 or "authenticate" in err.lower()

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
+from qdrant_client.http.exceptions import UnexpectedResponse
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qm
 
@@ -129,9 +130,11 @@ def ensure_collection(collection: str, *, dim: int = EMBED_DIM) -> None:
                 field_name=field,
                 field_schema=schema,
             )
-        except Exception:
-            # Index may already exist on recreate races
-            pass
+        except UnexpectedResponse as exc:
+            # Only a concurrent create of the same index is harmless; any other
+            # failure leaves filtered search without its index, so it raises.
+            if "already exists" not in str(exc).lower():
+                raise
 
 
 def build_payload(row: dict[str, Any]) -> dict[str, Any]:

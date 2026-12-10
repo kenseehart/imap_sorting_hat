@@ -85,6 +85,11 @@ def sync(
     for result in results:
         if result.get("folders") and any("error" in v for v in result["folders"].values() if isinstance(v, dict)):
             exit_code = 1
+        if result.get("error"):
+            exit_code = 1
+            print(f"{result['account']}: ERROR {result['error']}", file=sys.stderr)
+        for f in result.get("folder_errors") or []:
+            print(f"{result['account']} / {f['folder']}: ERROR {f['error']}", file=sys.stderr)
         print(
             f"{result['account']}: fetched={result['fetched']} "
             f"new/changed={result['new_or_changed']} embedded={result['embedded']}"

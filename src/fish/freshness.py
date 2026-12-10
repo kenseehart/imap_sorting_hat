@@ -78,6 +78,15 @@ def _auth_failures(results: list[dict[str, Any]]) -> list[dict[str, str]]:
     return failures
 
 
+def _folder_errors(results: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Every folder that failed to sync (auth failures included)."""
+    return [
+        {"account": str(r.get("account") or "?"), "folder": f["folder"], "error": f["error"]}
+        for r in results
+        for f in r.get("folder_errors") or []
+    ]
+
+
 def ensure_search_ready(
     *,
     account_email: str | None = None,
@@ -121,7 +130,8 @@ def ensure_search_ready(
             f"Refusing to return search results."
         )
 
-    return {
+    folder_errors = _folder_errors(results)
+    report: dict[str, Any] = {
         "synced": True,
         "reason": "stale" if age is not None else "never_synced",
         "age_sec_before": None if age is None else round(age),
@@ -137,3 +147,11 @@ def ensure_search_ready(
             for r in results
         ],
     }
+    if folder_errors:
+        # Results still come back, but this sync missed these folders: say so.
+        report["sync_errors"] = folder_errors
+        report["warning"] = (
+            f"Sync failed for {len(folder_errors)} folder(s); results may miss their newest mail: "
+            + "; ".join(f"{f['account']} / {f['folder']}: {f['error']}" for f in folder_errors)
+        )
+    return report
