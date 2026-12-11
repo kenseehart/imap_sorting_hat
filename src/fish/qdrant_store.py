@@ -11,7 +11,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qm
 
-from fish.config import EMBED_DIM, load_env
+from fish.config import load_env
 from fish.prism.configs import collection_for_model_id
 
 
@@ -103,7 +103,12 @@ def reset_qdrant_client() -> None:
     get_qdrant_client.cache_clear()
 
 
-def ensure_collection(collection: str, *, dim: int = EMBED_DIM) -> None:
+def ensure_collection(collection: str, *, dim: int | None = None) -> None:
+    """Create ``collection`` if missing; size defaults to the configured model's."""
+    if dim is None:
+        from fish.config import embed_dim
+
+        dim = embed_dim()
     client = get_qdrant_client()
     names = {c.name for c in client.get_collections().collections}
     if collection in names:

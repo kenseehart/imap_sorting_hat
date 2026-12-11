@@ -88,7 +88,20 @@ SEARCH_SYNC_MAX_AGE_SEC = 300
 SEARCH_SYNC_LOCK_TIMEOUT_SEC = 5.0
 SEARCH_SYNC_EMBED_BUDGET = 50
 DEFAULT_EMBED_MODEL = "text-embedding-3-small"
-EMBED_DIM = 1536
+EMBED_DIM = 1536  # dimension of DEFAULT_EMBED_MODEL; use embed_dim() for the configured model
+# Every model fish may embed with, and its vector size. Vectors from different
+# models never mix: switch a database with `fish embed-switch`.
+EMBED_MODEL_DIMS = {
+    "text-embedding-3-small": 1536,
+    "text-embedding-3-large": 3072,
+    "Qwen/Qwen3-Embedding-0.6B": 1024,
+}
+# Where vectors are computed. The same model may run hosted (backfill) and
+# locally (new mail); both truncate the same way so their vectors agree.
+EMBED_BACKENDS = ("openai", "deepinfra", "local")
+DEEPINFRA_BASE_URL = "https://api.deepinfra.com/v1/openai"
+# Qwen3-Embedding is instruction-aware: queries get this prefix, documents none.
+QWEN_QUERY_INSTRUCTION = "Given a search query, retrieve relevant emails and notes that answer it"
 MAX_EMBED_TOKENS = 8192
 MAX_EMBED_BODY_CHARS = 32_000
 # OpenAI embeddings API limit is 300k tokens/request; stay under with margin.
@@ -223,7 +236,54 @@ def ensure_openai_api_key(*, interactive: bool = True, force: bool = False) -> s
 
 def embedding_model() -> str:
     load_env()
-    return os.getenv("FISH_EMBEDDING_MODEL", DEFAULT_EMBED_MODEL)
+    model = os.getenv("FISH_EMBEDDING_MODEL", DEFAULT_EMBED_MODEL).strip()
+    if model not in EMBED_MODEL_DIMS:
+        raise RuntimeError(
+            f"FISH_EMBEDDING_MODEL={model!r} is not a known model "
+            f"(known: {', '.join(EMBED_MODEL_DIMS)})"
+        )
+    return model
+
+
+def embed_dim() -> int:
+    return EMBED_MODEL_DIMS[embedding_model()]
+
+
+def embed_backend() -> str:
+    """FISH_EMBED_BACKEND: openai (default), deepinfra (hosted) or local."""
+    load_env()
+    backend = os.getenv("FISH_EMBED_BACKEND", "openai").strip().lower()
+    if backend not in EMBED_BACKENDS:
+        raise RuntimeError(
+            f"FISH_EMBED_BACKEND={backend!r} is not one of {', '.join(EMBED_BACKENDS)}"
+        )
+    if backend == "openai" and not embedding_model().startswith("text-embedding-"):
+        raise RuntimeError(
+            f"{embedding_model()} is not served by OpenAI; set FISH_EMBED_BACKEND "
+            "to deepinfra or local"
+        )
+    return backend
+
+
+def deepinfra_api_key() -> str:
+    load_env()
+    key = os.getenv("DEEPINFRA_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError(f"DEEPINFRA_API_KEY not set in {ENV_PATH}")
+    return key
+
+
+def embed_max_tokens() -> int:
+    """Truncation limit (cl100k tokens) applied before every embed, any backend."""
+    load_env()
+    raw = os.getenv("FISH_EMBED_MAX_TOKENS", "").strip()
+    return int(raw) if raw else MAX_EMBED_TOKENS
+
+
+def embed_fields_enabled() -> bool:
+    """Also embed header and body separately (only PRISM uses them; off by default)."""
+    load_env()
+    return os.getenv("FISH_EMBED_FIELDS", "").strip().lower() in ("1", "true", "yes")
 
 
 def prism_model_path() -> Path | None:

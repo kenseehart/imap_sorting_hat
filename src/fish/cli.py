@@ -586,6 +586,69 @@ def qdrant_reindex(
 
 
 @cmd(output=True)
+def embed_switch(
+    *,
+    json_output: bool = False,
+    md_output: bool = False,
+) -> int:
+    """Switch fish.db to FISH_EMBEDDING_MODEL and queue all items for re-embedding.
+
+    Keeps the old vectors in a renamed table and gives the new model its own
+    Qdrant collection. Then run `fish embed` to fill it.
+    """
+    from fish.store import switch_embedding_model
+    from fish.write_lock import fish_write_lock
+
+    load_env()
+    try:
+        with fish_write_lock("embed-switch"):
+            with db_conn() as db:
+                result = switch_embedding_model(db)
+    except Exception as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    emit_output(result, json_output=json_output, md=md_output, title="Fish embedding switch")
+    return 0
+
+
+@cmd(output=True)
+def embed_check(
+    first: str = optarg("deepinfra", long_flag="--first", help="Backend A"),
+    second: str = optarg("local", long_flag="--second", help="Backend B"),
+    minimum: float = optarg(0.99, long_flag="--min", help="Lowest acceptable cosine"),
+    *,
+    json_output: bool = False,
+    md_output: bool = False,
+) -> int:
+    """Check two backends give the same vectors for FISH_EMBEDDING_MODEL (exit 1 if not)."""
+    from fish.config import embedding_model
+    from fish.embed import compare_backends
+
+    load_env()
+    samples = [
+        "From: Dr. Lee <office@example.com>. Subject: Appointment reminder for Tuesday 9am.",
+        "Your invoice 4471 is attached. Payment is due by the end of the month.",
+        "Hey, are we still on for tacos Friday? Bring the kids if you like.",
+        "Security alert: a new sign-in to your account from Chrome on Windows.",
+        "Meeting notes: ship the fish deploy to cyberpower, then re-embed the backfill.",
+    ]
+    try:
+        sims = compare_backends(samples, first, second)
+    except Exception as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    result = {
+        "model": embedding_model(),
+        "backends": [first, second],
+        "cosine": [round(s, 5) for s in sims],
+        "min": round(min(sims), 5),
+        "ok": min(sims) >= minimum,
+    }
+    emit_output(result, json_output=json_output, md=md_output, title="Fish embedding check")
+    return 0 if result["ok"] else 1
+
+
+@cmd(output=True)
 def fts_reindex(
     rebuild: bool = optarg(
         False,

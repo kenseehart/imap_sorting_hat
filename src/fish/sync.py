@@ -54,13 +54,19 @@ def embed_pending(
             )
             if not pending:
                 return 0
-            # Combined + header + body: durable OpenAI vectors in SQLite.
-            # Only the combined vector is also upserted to Qdrant (ANN).
+            # Combined (+ header + body when FISH_EMBED_FIELDS is on, for
+            # PRISM): durable vectors in SQLite. Only the combined vector is
+            # also upserted to Qdrant (ANN).
+            from fish.config import embed_fields_enabled
+
+            with_fields = embed_fields_enabled()
             texts: list[str] = []
             slots: list[tuple[int, str]] = []  # (pending_index, kind)
             for i, row in enumerate(pending):
                 texts.append(row["text_for_embed"] or "")
                 slots.append((i, "combined"))
+                if not with_fields:
+                    continue
                 header = (row.get("header_json") or "").strip()
                 body = (row.get("body_text") or "").strip()
                 texts.append(header if header else (row["text_for_embed"] or ""))
@@ -92,7 +98,9 @@ def embed_pending(
                 )
                 embedded += 1
     except AuthenticationError:
-        if not auth_retry:
+        from fish.config import embed_backend
+
+        if not auth_retry or embed_backend() != "openai":
             raise
         progress_write("OpenAI API key rejected — please re-enter.")
         reset_client()

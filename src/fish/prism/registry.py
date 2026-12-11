@@ -25,6 +25,10 @@ def ensure_legacy_model(db: sqlite3.Connection) -> None:
     if row:
         # Migrate old sqlite-vec table names to Qdrant collection names
         if row["vec_table"] != collection:
+            # Never silently repoint search at another model's collection.
+            from fish.store import check_embedding_model
+
+            check_embedding_model(db)
             db.execute(
                 "UPDATE retrieval_models SET vec_table = ? WHERE model_id = ?",
                 (collection, LEGACY_MODEL_ID),

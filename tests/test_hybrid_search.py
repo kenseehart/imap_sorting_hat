@@ -81,7 +81,7 @@ def _patch_arms(monkeypatch, vector_ids, passing=None):
     import fish.prism.queries as queries
     import fish.search as search
 
-    monkeypatch.setattr(search, "embed_text", lambda text: [0.0] * 4)
+    monkeypatch.setattr(search, "embed_query", lambda text: [0.0] * 4)
     monkeypatch.setattr(queries, "log_real_query", lambda *a, **k: None)
     monkeypatch.setattr(search, "corpus_vector_search",
                         lambda db, emb, limit, model_id, **f: [(i, 0.1) for i in vector_ids])
