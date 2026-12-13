@@ -1,3 +1,4 @@
+<!-- Generated from kenseehart/shared claude-rules/cyberpower-queue.md (e3e5e31) by host tools/rules-sync. Edit it there: changes here are overwritten. -->
 # Cyberpower queue
 
 Before you write, change, submit or read a job for Ken's cyberpower queue (job scripts, feeds, the
