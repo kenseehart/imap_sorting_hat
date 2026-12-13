@@ -74,7 +74,7 @@ def _fake_api(monkeypatch, dim):
                                      for _ in input])
 
     client = SimpleNamespace(embeddings=SimpleNamespace(create=create))
-    monkeypatch.setattr(embed, "get_client", lambda: client)
+    monkeypatch.setattr(embed, "get_client", lambda backend=None: client)
     return seen
 
 
@@ -215,18 +215,24 @@ def test_db_refuses_mixed_models_until_switched(fishdb):
         del os.environ["FISH_EMBEDDING_MODEL"]
 
 
-def test_compare_backends_reports_cosine_per_text(env):
-    import os
-
+def test_compare_backends_uses_each_backend_even_if_env_file_names_one(env):
+    """fish.env is reloaded on every call (override=True), so the comparison
+    must pass the backend explicitly, not through FISH_EMBED_BACKEND."""
+    import fish.config as config
     import fish.embed as embed
 
     env.setenv("FISH_EMBEDDING_MODEL", QWEN)
     env.setenv("FISH_EMBED_BACKEND", "deepinfra")
+    env.setattr(config, "load_env", lambda: None)
+    used: list[str] = []
 
-    def fake_batch(texts):
-        same = os.environ["FISH_EMBED_BACKEND"] == "deepinfra"
-        return [[1.0, 0.0] if same else [0.0, 1.0] for _ in texts]
+    def fake_batch(texts, backend=None):
+        backend = backend or config.embed_backend()
+        used.append(backend)
+        return [[1.0, 0.0] if backend == "deepinfra" else [0.0, 1.0] for _ in texts]
 
     env.setattr(embed, "_embed_api_batch", fake_batch)
     assert embed.compare_backends(["a", "b"], "deepinfra", "local") == [0.0, 0.0]
-    assert os.environ["FISH_EMBED_BACKEND"] == "deepinfra"
+    assert used == ["deepinfra", "local"]
+    with pytest.raises(RuntimeError, match="different"):
+        embed.compare_backends(["a"], "local", "local")

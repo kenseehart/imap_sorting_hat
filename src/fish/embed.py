@@ -28,10 +28,10 @@ def reset_client() -> None:
     _client_backend = None
 
 
-def get_client() -> OpenAI:
-    """OpenAI-compatible client for the configured hosted backend."""
+def get_client(backend: str | None = None) -> OpenAI:
+    """OpenAI-compatible client for a hosted backend (default: the configured one)."""
     global _client, _client_backend
-    backend = embed_backend()
+    backend = backend or embed_backend()
     if _client is None or _client_backend != backend:
         if backend == "openai":
             _client = OpenAI(api_key=openai_api_key())
@@ -95,11 +95,12 @@ def _get_local_model():
     return _local_model
 
 
-def _embed_api_batch(texts: list[str]) -> list[list[float]]:
-    if embed_backend() == "local":
+def _embed_api_batch(texts: list[str], backend: str | None = None) -> list[list[float]]:
+    backend = backend or embed_backend()
+    if backend == "local":
         vectors = _get_local_model().encode(texts, normalize_embeddings=False)
         return _finish([list(v) for v in vectors])
-    client = get_client()
+    client = get_client(backend)
     try:
         response = client.embeddings.create(
             input=texts,
@@ -145,13 +146,13 @@ def embed_query(text: str) -> list[float]:
     return _embed_api_batch([text])[0]
 
 
-def embed_texts(texts: list[str]) -> list[list[float]]:
+def embed_texts(texts: list[str], *, backend: str | None = None) -> list[list[float]]:
     if not texts:
         return []
     truncated = [truncate_for_embed(t) for t in texts]
     vectors: list[list[float]] = []
     for batch in _token_batches(truncated):
-        vectors.extend(_embed_api_batch(batch))
+        vectors.extend(_embed_api_batch(batch, backend))
     return vectors
 
 
@@ -159,25 +160,19 @@ def compare_backends(texts: list[str], first: str, second: str) -> list[float]:
     """Cosine similarity per text between two backends for the configured model.
 
     Hosted backfill and local new-mail vectors share one index, so they must
-    agree (expect ≥ 0.99) before local embedding is trusted.
+    agree (expect >= 0.99) before local embedding is trusted.
     """
-    import os
+    from fish.config import EMBED_BACKENDS
 
-    saved = os.environ.get("FISH_EMBED_BACKEND")
-    results: dict[str, list[list[float]]] = {}
-    try:
-        for backend in (first, second):
-            os.environ["FISH_EMBED_BACKEND"] = backend
-            reset_client()
-            results[backend] = embed_texts(texts)
-    finally:
-        if saved is None:
-            os.environ.pop("FISH_EMBED_BACKEND", None)
-        else:
-            os.environ["FISH_EMBED_BACKEND"] = saved
-        reset_client()
+    for backend in (first, second):
+        if backend not in EMBED_BACKENDS:
+            raise RuntimeError(f"unknown backend {backend!r}")
+    if first == second:
+        raise RuntimeError("compare two different backends")
+    a = embed_texts(texts, backend=first)
+    b = embed_texts(texts, backend=second)
     sims = []
-    for a, b in zip(results[first], results[second]):
-        va, vb = np.asarray(a), np.asarray(b)
+    for va, vb in zip(a, b):
+        va, vb = np.asarray(va), np.asarray(vb)
         sims.append(float(va @ vb / (np.linalg.norm(va) * np.linalg.norm(vb))))
     return sims
