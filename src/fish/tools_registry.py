@@ -113,6 +113,15 @@ def register_tools(mcp: Any, as_json: bool = True, audit_decorator: Any = None) 
             if r.get("auth_error")
         ]
         payload: dict[str, Any] = {"results": results}
+        folder_errors = [
+            {"account": r.get("account"), **f} for r in results for f in r.get("folder_errors") or []
+        ]
+        if folder_errors:
+            payload["folder_errors"] = folder_errors
+            payload["error"] = "Sync failed for: " + "; ".join(
+                f"{f['account']} / {f['folder']} ({f['error']})" for f in folder_errors
+            )
+            payload["error_type"] = "folder_sync"
         if auth_failures:
             payload["error"] = (
                 "Email auth failed for: "

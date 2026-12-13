@@ -52,6 +52,15 @@ def embedding_as_list(vec: list[float] | np.ndarray | None) -> list[float] | Non
     return np.asarray(vec, dtype=np.float32).reshape(-1).tolist()
 
 
+_RAW_EMBEDDINGS_TABLE = """CREATE TABLE IF NOT EXISTS corpus_raw_embeddings (
+    item_id INTEGER PRIMARY KEY,
+    embedding BLOB NOT NULL,
+    header_embedding BLOB,
+    body_embedding BLOB,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (item_id) REFERENCES corpus_items(id)
+)"""
+
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY,
@@ -155,13 +164,11 @@ CREATE INDEX IF NOT EXISTS idx_corpus_kind ON corpus_items(kind);
 CREATE INDEX IF NOT EXISTS idx_corpus_occurred ON corpus_items(occurred_at);
 CREATE INDEX IF NOT EXISTS idx_corpus_source ON corpus_items(source);
 
-CREATE TABLE IF NOT EXISTS corpus_raw_embeddings (
-    item_id INTEGER PRIMARY KEY,
-    embedding BLOB NOT NULL,
-    header_embedding BLOB,
-    body_embedding BLOB,
-    updated_at TEXT NOT NULL,
-    FOREIGN KEY (item_id) REFERENCES corpus_items(id)
+{_RAW_EMBEDDINGS_TABLE};
+
+CREATE TABLE IF NOT EXISTS fish_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS retrieval_models (
@@ -301,6 +308,7 @@ def init_db() -> None:
             db.execute("ALTER TABLE corpus_raw_embeddings ADD COLUMN header_embedding BLOB")
         if "body_embedding" not in raw_cols:
             db.execute("ALTER TABLE corpus_raw_embeddings ADD COLUMN body_embedding BLOB")
+        check_embedding_model(db)
         from fish.prism.registry import ensure_legacy_model, ensure_model_vec_tables
 
         ensure_legacy_model(db)
@@ -313,18 +321,121 @@ def init_db() -> None:
         migrate_training_query_origins(db)
 
 
+def _meta_get(db: sqlite3.Connection, key: str) -> str | None:
+    row = db.execute("SELECT value FROM fish_meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def _meta_set(db: sqlite3.Connection, key: str, value: str) -> None:
+    db.execute(
+        "INSERT INTO fish_meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def stored_embedding_model(db: sqlite3.Connection) -> str | None:
+    """Model that made this database's vectors; recorded on first use.
+
+    Databases from before the record existed are identified by vector size.
+    """
+    from fish.config import EMBED_MODEL_DIMS
+
+    recorded = _meta_get(db, "embedding_model")
+    if recorded:
+        return recorded
+    row = db.execute(
+        "SELECT length(embedding) FROM corpus_raw_embeddings LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    dim = int(row[0]) // 4
+    matches = [m for m, d in EMBED_MODEL_DIMS.items() if d == dim]
+    if len(matches) != 1:
+        raise RuntimeError(f"fish.db holds {dim}-dim vectors from an unknown model")
+    _meta_set(db, "embedding_model", matches[0])
+    return matches[0]
+
+
+def check_embedding_model(db: sqlite3.Connection) -> None:
+    """Refuse to mix vectors from two models in one database."""
+    from fish.config import embedding_model
+
+    current = embedding_model()
+    stored = stored_embedding_model(db)
+    if stored is None:
+        _meta_set(db, "embedding_model", current)
+        return
+    if stored != current:
+        raise RuntimeError(
+            f"fish.db holds {stored} vectors but FISH_EMBEDDING_MODEL is {current}. "
+            "Run `fish embed-switch` to start re-embedding with the new model, "
+            "or set FISH_EMBEDDING_MODEL back."
+        )
+
+
+def switch_embedding_model(db: sqlite3.Connection) -> dict[str, Any]:
+    """Point fish.db at the configured model and queue every item for re-embedding.
+
+    The old vectors are kept in a renamed table; the new model gets its own
+    Qdrant collection. PRISM indexes are deactivated (they were trained on the
+    old vectors). Caller holds the fish write lock.
+    """
+    from fish.config import embedding_model
+
+    from fish.qdrant_store import get_qdrant_client
+
+    get_qdrant_client().get_collections()  # fail before changing anything
+    db.executescript(SCHEMA)
+    new = embedding_model()
+    old = stored_embedding_model(db)
+    db.commit()
+    if old == new:
+        raise RuntimeError(f"fish.db already uses {new}")
+    kept = None
+    if old is not None:
+        safe = "".join(ch if ch.isalnum() else "_" for ch in old.lower()).strip("_")
+        kept = f"corpus_raw_embeddings_{safe}_{datetime.now(timezone.utc):%Y%m%d%H%M%S}"
+        db.execute(f'ALTER TABLE corpus_raw_embeddings RENAME TO "{kept}"')
+        db.execute(_RAW_EMBEDDINGS_TABLE)
+    _meta_set(db, "embedding_model", new)
+    db.execute("UPDATE corpus_items SET embedded_at = NULL")
+    db.execute("UPDATE messages SET embedded_at = NULL")
+    deactivated = db.execute(
+        "UPDATE retrieval_models SET active = 0 WHERE model_id != 'legacy' AND active = 1"
+    ).rowcount
+    from fish.prism.registry import ensure_legacy_model
+
+    ensure_legacy_model(db)
+    collection = db.execute(
+        "SELECT vec_table FROM retrieval_models WHERE model_id = 'legacy'"
+    ).fetchone()[0]
+    pending = db.execute("SELECT COUNT(*) FROM corpus_items").fetchone()[0]
+    return {
+        "old_model": old,
+        "new_model": new,
+        "old_vectors_kept_in": kept,
+        "collection": collection,
+        "items_to_embed": pending,
+        "prism_models_deactivated": deactivated,
+    }
+
+
 def _migrate_messages_to_corpus(db: sqlite3.Connection) -> None:
     meta = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='corpus_items'"
     ).fetchone()
     if not meta:
         return
-    count = db.execute("SELECT COUNT(*) FROM corpus_items WHERE kind='email'").fetchone()[0]
-    msg_count = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-    if msg_count and count < msg_count:
-        rows = db.execute("SELECT * FROM messages").fetchall()
-        for row in rows:
-            _upsert_email_corpus_from_row(db, dict(row))
+    # Only messages never mapped to a corpus item: every mapped message carries
+    # its corpus source_key in messages.canonical_id. (Comparing row counts
+    # re-upserted every message on every init_db, because copies of one mail in
+    # several folders or accounts share a single corpus item.)
+    rows = db.execute(
+        "SELECT * FROM messages WHERE canonical_id IS NULL OR canonical_id = ''"
+    ).fetchall()
+    for row in rows:
+        _upsert_email_corpus_from_row(db, dict(row))
     # Historical message_vec → corpus_vec copy removed: never COUNT/scan huge
     # sqlite-vec tables (hangs). Live DBs already completed that migration.
 

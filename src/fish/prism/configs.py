@@ -45,10 +45,22 @@ def parse_model_id(model_id: str) -> tuple[str, str | None]:
     return config_name, ts
 
 
+def legacy_collection() -> str:
+    """Main ANN collection. OpenAI small keeps the historical name; any other
+    embedding model gets its own collection, since vector sizes differ."""
+    from fish.config import DEFAULT_EMBED_MODEL, embedding_model
+
+    model = embedding_model()
+    if model == DEFAULT_EMBED_MODEL:
+        return LEGACY_COLLECTION
+    safe = "".join(ch if ch.isalnum() else "_" for ch in model.lower()).strip("_")
+    return f"{LEGACY_COLLECTION}_{safe}"
+
+
 def collection_for_model_id(model_id: str) -> str:
     """Qdrant collection name (also stored in retrieval_models.vec_table)."""
     if model_id == LEGACY_MODEL_ID:
-        return LEGACY_COLLECTION
+        return legacy_collection()
     safe = model_id.replace(".", "_").replace("-", "_")
     return f"fish_{safe}"
 

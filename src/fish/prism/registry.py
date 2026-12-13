@@ -25,6 +25,10 @@ def ensure_legacy_model(db: sqlite3.Connection) -> None:
     if row:
         # Migrate old sqlite-vec table names to Qdrant collection names
         if row["vec_table"] != collection:
+            # Never silently repoint search at another model's collection.
+            from fish.store import check_embedding_model
+
+            check_embedding_model(db)
             db.execute(
                 "UPDATE retrieval_models SET vec_table = ? WHERE model_id = ?",
                 (collection, LEGACY_MODEL_ID),
@@ -141,8 +145,14 @@ def prz_path_for_model(model: dict[str, Any]) -> Any:
 
 
 def ensure_model_vec_tables(db: sqlite3.Connection) -> None:
-    """Ensure Qdrant collections exist for every registered model."""
+    """Ensure Qdrant collections exist for the legacy model and active PRISM models.
+
+    Inactive PRISM models (e.g. deactivated by `fish embed-switch`, whose vectors
+    came from another embedding model) get no collection.
+    """
     for model in list_retrieval_models(db):
+        if model["model_id"] != LEGACY_MODEL_ID and not model.get("active"):
+            continue
         ensure_collection(model["vec_table"])
         # Heal registry if still pointing at old sqlite-vec names
         expected = vec_table_for_model_id(model["model_id"])

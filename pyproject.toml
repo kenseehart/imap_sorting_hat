@@ -26,6 +26,8 @@ dependencies = [
 
 [project.optional-dependencies]
 prism = ["torch>=2.0.0"]
+# Embed new mail on this machine (FISH_EMBED_BACKEND=local).
+local = ["sentence-transformers>=3.0.0"]
 
 [tool.uv.sources]
 cmdline = { path = "../shared/cmdline", editable = true }

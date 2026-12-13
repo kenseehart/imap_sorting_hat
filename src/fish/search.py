@@ -24,7 +24,7 @@ from typing import Any
 
 from fish.context import augment_query, parse_context
 from fish.corpus import corpus_row_to_dict
-from fish.embed import embed_text
+from fish.embed import embed_query
 from fish.store import (
     corpus_vector_search,
     db_conn,
@@ -110,7 +110,7 @@ def search_corpus(
     init_db()
     ctx = parse_context(context)
     augmented = augment_query(query, ctx)
-    raw_query_embedding = embed_text(augmented)
+    raw_query_embedding = embed_query(augmented)
     ctx_json = json.dumps(ctx) if ctx else None
     log_real_query(query, ctx_json, query_embedding=raw_query_embedding)
     filters = dict(kinds=kinds, since=since, until=until, from_contains=from_contains,
