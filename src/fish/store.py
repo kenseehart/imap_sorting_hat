@@ -427,12 +427,15 @@ def _migrate_messages_to_corpus(db: sqlite3.Connection) -> None:
     ).fetchone()
     if not meta:
         return
-    count = db.execute("SELECT COUNT(*) FROM corpus_items WHERE kind='email'").fetchone()[0]
-    msg_count = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-    if msg_count and count < msg_count:
-        rows = db.execute("SELECT * FROM messages").fetchall()
-        for row in rows:
-            _upsert_email_corpus_from_row(db, dict(row))
+    # Only messages never mapped to a corpus item: every mapped message carries
+    # its corpus source_key in messages.canonical_id. (Comparing row counts
+    # re-upserted every message on every init_db, because copies of one mail in
+    # several folders or accounts share a single corpus item.)
+    rows = db.execute(
+        "SELECT * FROM messages WHERE canonical_id IS NULL OR canonical_id = ''"
+    ).fetchall()
+    for row in rows:
+        _upsert_email_corpus_from_row(db, dict(row))
     # Historical message_vec → corpus_vec copy removed: never COUNT/scan huge
     # sqlite-vec tables (hangs). Live DBs already completed that migration.
 
