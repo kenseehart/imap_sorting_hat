@@ -45,7 +45,16 @@ def embed_pending(
     like: list[str] | None = None,
     since: str | None = None,
 ) -> int:
+    from fish.config import active_prism_model_id
+    from fish.prism.configs import LEGACY_MODEL_ID
+
     init_db()
+    # Resolve the PRISM model before opening the write connection:
+    # active_prism_model_id() opens its own connection, which would wait on
+    # this one's open write transaction until SQLite's busy timeout.
+    mid = active_prism_model_id()
+    if mid == LEGACY_MODEL_ID:
+        mid = None
     embedded = 0
     try:
         with db_conn() as db:
@@ -77,16 +86,13 @@ def embed_pending(
             by_item: dict[int, dict[str, list[float]]] = {}
             for (i, kind), vector in zip(slots, vectors):
                 by_item.setdefault(i, {})[kind] = vector
-            from fish.config import active_prism_model_id
-            from fish.prism.configs import LEGACY_MODEL_ID
             from fish.prism.inference import adapt_chunk_for_model
 
             for i, row in enumerate(pending):
                 parts = by_item[i]
                 combined = parts["combined"]
                 model_vecs: dict[str, list[float]] = {}
-                mid = active_prism_model_id()
-                if mid and mid != LEGACY_MODEL_ID:
+                if mid:
                     model_vecs[mid] = adapt_chunk_for_model(combined, mid)
                 set_corpus_embedding(
                     db,

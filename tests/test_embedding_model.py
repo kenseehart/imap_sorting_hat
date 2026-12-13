@@ -118,7 +118,8 @@ def test_fields_only_embedded_when_enabled(env):
     import fish.sync as sync
 
     calls: list[int] = []
-    rows = [{"id": 1, "text_for_embed": "t", "header_json": "h", "body_text": "b"}]
+    rows = [{"id": 1, "text_for_embed": "t", "header_json": "h", "body_text": "b"},
+            {"id": 2, "text_for_embed": "u", "header_json": "", "body_text": ""}]
 
     class _Db:
         def __enter__(self):
@@ -139,17 +140,21 @@ def test_fields_only_embedded_when_enabled(env):
                 lambda db, i, v, **k: stored.append(k))
     import fish.config as config
 
-    env.setattr(config, "active_prism_model_id", lambda: None)
+    prism_calls: list[int] = []
+    env.setattr(config, "active_prism_model_id", lambda: prism_calls.append(1))
     import fish.write_lock as wl
 
     env.setattr(wl, "fish_write_lock", lambda *a, **k: _Lock())
     sync.embed_pending(batch_size=10)
-    assert calls == [1] and stored[0]["header_embedding"] is None
+    assert calls == [2] and stored[0]["header_embedding"] is None
+    # PRISM model looked up once, before the write connection (not per row:
+    # its own connection would wait on ours until SQLite's busy timeout).
+    assert prism_calls == [1]
     calls.clear()
     stored.clear()
     env.setenv("FISH_EMBED_FIELDS", "1")
     sync.embed_pending(batch_size=10)
-    assert calls == [3] and stored[0]["header_embedding"] is not None
+    assert calls == [6] and stored[0]["header_embedding"] is not None
 
 
 @pytest.fixture()
