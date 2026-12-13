@@ -236,3 +236,17 @@ def test_compare_backends_uses_each_backend_even_if_env_file_names_one(env):
     assert used == ["deepinfra", "local"]
     with pytest.raises(RuntimeError, match="different"):
         embed.compare_backends(["a"], "local", "local")
+
+
+def test_inactive_prism_models_get_no_collection(fishdb):
+    db_conn, created = fishdb
+    from fish.prism.registry import ensure_model_vec_tables
+
+    with db_conn() as db:
+        db.execute(
+            "INSERT INTO retrieval_models (model_id, config_name, vec_table, created_at, active)"
+            " VALUES ('p_old', 'p', 'fish_p_old', 'now', 0), ('p_on', 'p', 'fish_p_on', 'now', 1)")
+        created.clear()
+        ensure_model_vec_tables(db)
+    assert "fish_p_on" in created and "fish_p_old" not in created
+    assert "fish_legacy" in created
