@@ -46,6 +46,7 @@ missing = sorted(k for k in wanted if k not in mine and k not in bundle and re.s
 print("gateway variables named in ken_mcp:", len(wanted))
 print("copied from bundle:", ", ".join(copy) or "none")
 print("already in fish.env:", ", ".join(k for k in have if re.search(r"GITHUB|OAUTH|GATEWAY|SECRET|JWT|CLIENT|MCP_", k)) or "none")
+print("not copied, box-only path/host/url:", ", ".join(sorted(k for k in bundle if k in wanted and k not in mine and k in skip)) or "none")
 print("in neither (may be optional):", ", ".join(missing) or "none")
 lines = Path(dst).read_text().rstrip("\n").splitlines()
 lines += [f"{k}={bundle[k]}" for k in copy]
