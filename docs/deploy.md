@@ -11,9 +11,14 @@ sitehost deploy-mcp-gateway
 
 Registered at [claude.ai/customize/connectors](https://claude.ai/customize/connectors):
 
-- URL: `https://mcp.seehart.com/fish/mcp`
-- Client ID: `fish-mcp`
-- Secret: `FISH_MCP_CLIENT_SECRET` from `~/.config/fish/fish.env`
+- URL: `https://mcp-fish.agi.green/mcp` (leave the OAuth fields blank: Claude registers itself)
+- Sign-in: GitHub, through the GitHub App "AGI Green MCP gateway" (callback
+  `https://mcp-fish.agi.green/auth/callback`). Its `MCP_GITHUB_CLIENT_ID`,
+  `MCP_GITHUB_CLIENT_SECRET` and `MCP_ALLOWED_GITHUB_USERS=kenseehart` go in `~/.config/fish/fish.env`.
+- Runs on cyberpower as user services: `deploy/cyberpower/install.sh` (sync + server),
+  `deploy/cyberpower/import-signin.sh` (starts the server once the sign-in settings are in).
+- Until Nov 2026 the connector was `https://mcp.seehart.com/fish/mcp` with a fixed client ID
+  `fish-mcp` and secret typed into Claude's Advanced settings; that is gone.
 
 ## PRISM training (RunPod)
 

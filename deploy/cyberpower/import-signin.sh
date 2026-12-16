@@ -3,7 +3,7 @@
 # into ~/.config/fish/fish.env, then start fish-mcp on 127.0.0.1:8753 (Ken, Dec 15: "Copy them and start").
 # Only the variables ken_mcp's gateway reads (names found in its source) are copied, and only when fish.env
 # lacks them. Values are never printed: the log shows names and counts only. No public address: the tunnel
-# is still Ken's to set up, so sign-in redirects point at the old hostname until then.
+# is still Ken's to set up (mcp-fish.agi.green), so sign-in from outside waits for it.
 set -euo pipefail
 B=~/ken-box-bundle.tgz
 CONF=~/.config/fish
@@ -56,6 +56,16 @@ with os.fdopen(fd, "w") as f:
 os.replace(dst + ".new", dst)
 PY
 grep -q '^MCP_GATEWAY=' "$CONF/fish.env" || echo "MCP_GATEWAY=1" >> "$CONF/fish.env"
+# fish's public address (Ken, Dec 15: agi.green is the center): mcp-fish.agi.green
+if grep -q '^FISH_MCP_BASE_URL=' "$CONF/fish.env"; then
+  sed -i 's#^FISH_MCP_BASE_URL=.*#FISH_MCP_BASE_URL=https://mcp-fish.agi.green#' "$CONF/fish.env"
+else
+  echo "FISH_MCP_BASE_URL=https://mcp-fish.agi.green" >> "$CONF/fish.env"
+fi
+echo "FISH_MCP_BASE_URL: https://mcp-fish.agi.green"
+for k in MCP_GITHUB_CLIENT_ID MCP_GITHUB_CLIENT_SECRET MCP_ALLOWED_GITHUB_USERS; do
+  grep -qE "^$k=.+" "$CONF/fish.env" && echo "$k: set" || echo "$k: NOT set"
+done
 
 echo "== start fish-mcp"
 systemctl --user reset-failed fish-mcp.service 2>/dev/null || true

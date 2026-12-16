@@ -99,7 +99,7 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 cat > "$UNITS/fish-mcp.service" <<UNIT
-# fish MCP server, local only until the tunnel is set up (imap_sorting_hat deploy/cyberpower/install.sh)
+# fish MCP server (public address mcp-fish.agi.green via the tunnel), local only until the tunnel is set up (imap_sorting_hat deploy/cyberpower/install.sh)
 [Unit]
 Description=Fish MCP server (127.0.0.1:8753)
 After=network-online.target

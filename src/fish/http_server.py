@@ -13,7 +13,7 @@ from ken_mcp import add_health_route, audited_tool, gateway_auth, mcp_bind_host
 load_env()
 
 # One hostname per service on the always-on box (host repo, docs/box.md).
-MCP_BASE_URL = os.getenv("FISH_MCP_BASE_URL", "https://mcp-fish.seehart.com")
+MCP_BASE_URL = os.getenv("FISH_MCP_BASE_URL", "https://mcp-fish.agi.green")
 HOST = mcp_bind_host("FISH_MCP_HOST")
 PORT = int(os.getenv("FISH_MCP_PORT", "8753"))
 OAUTH_STATE_DIR = os.path.expanduser("~/.config/fish/oauth-state")

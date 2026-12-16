@@ -33,7 +33,7 @@ Storage: SQLite **`fish.db`** (documents + durable raw embeds: combined / header
 - **Sync**: `imapclient` → `messages` + mirrored `corpus_items` (kind=email) — **cloud cron on gcp-e2-mcp**
 - **Import**: `fish import-corpus` — SMS, ChatGPT, Claude — see [`docs/import-runbook.md`](docs/import-runbook.md)
 - **Search** (`src/fish/search.py`): Qdrant ANN + SQLite FTS5/BM25, reciprocal rank fusion, RelevanceAgent rerank — detail (and the post-deploy `fish fts-reindex` step) in `.claude/rules/search.md`
-- **MCP (remote)**: `https://mcp.seehart.com/fish/mcp` (Claude.ai connector)
+- **MCP (remote)**: `https://mcp-fish.agi.green/mcp` (Claude.ai connector; GitHub sign-in through the "AGI Green MCP gateway" GitHub App)
 - **MCP (local dev)**: `python -m fish.mcp_server` — optional; reads local db unless `FISH_DB_PATH` set
 - **Write lock**: exclusive flock for sync / import / corpus collect / freeze / train register (not epochs or `corpus label`) — `fish write-lock-status`
 
