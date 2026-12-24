@@ -17,6 +17,9 @@
 # Archive: ~/fish-data.old-bootdisk -> /mnt/backup/fish-data-bootdisk-<date>/fish-data.tar (a tar keeps Linux owners
 # and permissions on the NTFS drive), compared file by file against the old copy (tar --compare), then the old copy
 # is deleted. Nothing is deleted unless the compare passes and no process has a file open in the old copy.
+# Qdrant runs as root in its container, so its files may be root's: while fish is stopped they are made Ken's
+# (chown run inside the Qdrant image) so rsync, tar and rm work as Ken. open_in sees only Ken's processes;
+# the only root process using the data is the Qdrant container, which is stopped by then.
 # Prints status and counts only.
 set -euo pipefail
 MODE=${1:-all}
@@ -63,6 +66,12 @@ qdrant_run() {  # recreate the Qdrant container on data dir $1 (same flags as fi
   return 1
 }
 
+own_as_me() {  # make every file under $1 Ken's (Qdrant runs as root in its container and writes root-owned files)
+  docker run --rm --entrypoint chown -v "$1:/d" "$QIMG" -R "$(id -u):$(id -g)" /d
+}
+
+not_mine() { find "$1" \( ! -user "$(id -u)" -o ! -readable \) -print 2>/dev/null | wc -l; }
+
 fish_stop() {
   $U stop fish-sync.timer
   for _ in $(seq 1 360); do [ "$($U show -p ActiveState --value fish-sync.service)" = activating ] || break; sleep 5; done
@@ -106,22 +115,34 @@ do_move() {
   [ ! -e "$KEEP" ] || die "$KEEP already exists"
   findmnt -no FSTYPE /mnt/work | grep -qx ext4 || die "/mnt/work is not the mounted ext4 NVMe"
   ! pgrep -x restic >/dev/null || die "the nightly backup (restic) is running; run this again when it is done"
-  need=$(du -sk "$OLD" | cut -f1); free=$(df -k --output=avail /mnt/work | tail -1)
+  docker info >/dev/null 2>&1 || die "docker is not usable by $(id -un)"
+  docker image inspect "$QIMG" >/dev/null 2>&1 || die "Qdrant image $QIMG is not on this machine"
+  if [ -e "$NEW" ]; then [ -w "$NEW" ] || die "$NEW exists but $(id -un) can't write it"
+  else [ -w /mnt/work ] || die "$(id -un) can't create $NEW (once: sudo install -d -o $(id -un) -g $(id -gn) -m 700 $NEW)"; fi
+  bad_q=$(not_mine "$OLD/qdrant"); bad_rest=$(find "$OLD" -path "$OLD/qdrant" -prune -o \( ! -user "$(id -u)" -o ! -readable \) -print 2>/dev/null | wc -l)
+  say "files not owned or not readable by $(id -un): $bad_q under qdrant (made $(id -un)'s while fish is stopped), $bad_rest elsewhere"
+  [ "$bad_rest" = 0 ] || die "$bad_rest files outside qdrant aren't $(id -un)'s; nothing changed"
+  need=$(du -sk "$OLD" 2>/dev/null | cut -f1); free=$(df -k --output=avail /mnt/work | tail -1)
   say "old copy $((need / 1024 / 1024)) GB; NVMe free $((free / 1024 / 1024)) GB"
   [ "$free" -gt $((need * 13 / 10)) ] || die "not enough room on /mnt/work"
   [ ! -e "$NEW" ] || [ -z "$(ls -A "$NEW")" ] || say "note: $NEW already has files; the copy brings it in line with ~/fish-data"
-  read -r chk0 n0 < <(db_count "$OLD/fish.db"); say "before: fish.db $chk0, $n0 items; Qdrant $(qdrant_points | tr '\n' ' ')"
+  say "before (fish running): Qdrant $(qdrant_points | tr '\n' ' ')"
   cp -a "$ENV" "$ENV.pre-move"
 
-  say "first copy (fish still running)"
+  say "first copy (fish still running; Qdrant's index is copied while fish is stopped)"
   mkdir -p "$NEW"; chmod 700 "$NEW"
-  rsync -aHAX --delete "$OLD/" "$NEW/"
+  rsync -aHAX --delete --exclude /qdrant/ "$OLD/" "$NEW/"
 
   say "stopping fish (waits for a running sync to finish)"
   fish_stop || { $U start fish-sync.timer; die "a sync did not finish in 30 min; nothing changed"; }
   T0=$(date +%s)
   procs=$(open_in "$OLD")
   if [ -n "$procs" ]; then fish_start "$OLD" || true; die "files under ~/fish-data are still open: $procs; fish restarted on the old copy"; fi
+  if ! own_as_me "$OLD/qdrant" || [ "$(not_mine "$OLD")" != 0 ]; then
+    fish_start "$OLD" || true; die "could not make Qdrant's files $(id -un)'s; fish restarted on the old copy"
+  fi
+  read -r chk0 n0 < <(db_count "$OLD/fish.db"); say "old copy with fish stopped: fish.db $chk0, $n0 items"
+  [ "$chk0" = ok ] || { fish_start "$OLD" || true; die "the old fish.db fails quick_check ($chk0); nothing moved, fish restarted"; }
 
   say "final copy"
   rsync -aHAX --delete "$OLD/" "$NEW/"
@@ -176,6 +197,7 @@ do_archive() {
   fi
   rm -f /mnt/backup/.fish-write-test
   ! pgrep -x restic >/dev/null || die "the nightly backup (restic) is running; run 'move-data.sh archive' when it is done"
+  [ "$(not_mine "$KEEP")" = 0 ] || { own_as_me "$KEEP" && [ "$(not_mine "$KEEP")" = 0 ]; } || die "some files in the old copy aren't $(id -un)'s; old copy kept"
   D=/mnt/backup/fish-data-bootdisk-$(date +%Y%m%d)
   [ ! -e "$D/fish-data.tar" ] || die "$D/fish-data.tar already exists"
   mkdir -p "$D"
